@@ -9,11 +9,11 @@
   "private": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Fanghonglai/WorkCloock.git"
+    "url": "git+https://github.com/Fanghonglai/WorkClock.git"
   },
-  "homepage": "https://github.com/Fanghonglai/WorkCloock#readme",
+  "homepage": "https://github.com/Fanghonglai/WorkClock#readme",
   "bugs": {
-    "url": "https://github.com/Fanghonglai/WorkCloock/issues"
+    "url": "https://github.com/Fanghonglai/WorkClock/issues"
   },
   "keywords": [
     "electron",
