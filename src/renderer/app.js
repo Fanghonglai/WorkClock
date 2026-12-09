@@ -1228,7 +1228,7 @@
     setInterval(tickClock, 1000);
     if (!state.rates.length) openRateDialog(true);
     if (info.loadWarnings && info.loadWarnings.length) {
-      toast('数据曾从备份自动恢复，建议在设置中检查备份列表');
+      toast(info.loadWarnings[info.loadWarnings.length - 1]);
     }
   }
 
