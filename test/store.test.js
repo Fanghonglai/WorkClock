@@ -38,6 +38,7 @@ function reload(dir) {
 test('首次初始化创建数据文件与当日备份', () => {
   withStore((store, dir) => {
     assert.equal(store.state.entries.length, 0);
+    assert.deepEqual(store.loadWarnings, []);
     assert.equal(store.state.rates.length, 0);
     assert.ok(fs.existsSync(path.join(dir, 'data.json')));
     const day = C.dateKey(new Date()).replace(/-/g, '');
@@ -140,18 +141,67 @@ test('主数据损坏时回退到 data.bak.json 并提示', () => {
     s1.load();
     s1.addEntry({ date: '2026-11-03', startTime: '09:00', endTime: '18:00' });
     s1.addEntry({ date: '2026-11-04', startTime: '09:00', endTime: '18:00' });
+    const rollingBackup = fs.readFileSync(s1.bakFile, 'utf8');
     fs.writeFileSync(path.join(dir, 'data.json'), '{ 这不是 JSON', 'utf8');
     const s2 = new Store(dir);
     s2.load();
     assert.ok(s2.loadWarnings.length > 0);
     assert.ok(s2.loadWarnings.some((w) => w.indexOf('备份') >= 0));
     assert.equal(s2.state.entries.length, 1);
+    assert.equal(fs.readFileSync(s2.bakFile, 'utf8'), rollingBackup);
     assert.ok(fs.readdirSync(dir).some((n) => n.indexOf('data.corrupt-') === 0));
     const fixed = reload(dir);
     assert.equal(fixed.state.entries.length, 1);
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* 忽略 */ }
   }
+});
+
+test('主文件与最新备份损坏时，按日期从新到旧恢复有效备份', () => {
+  withStore((store, dir) => {
+    const entry = store.addEntry({ date: '2026-11-03', startTime: '09:00', endTime: '18:00' });
+    const olderName = 'data-20000102.json';
+    fs.writeFileSync(path.join(store.backupDir, olderName), store.exportJson(), 'utf8');
+    store.addEntry({ date: '2026-11-04', startTime: '09:00', endTime: '18:00' });
+    fs.writeFileSync(path.join(store.backupDir, 'data-20000101.json'), store.exportJson(), 'utf8');
+    const today = C.dateKey(new Date()).replace(/-/g, '');
+    fs.writeFileSync(path.join(store.backupDir, 'data-' + today + '.json'), '{', 'utf8');
+    fs.writeFileSync(store.bakFile, '{', 'utf8');
+    fs.writeFileSync(store.dataFile, '{', 'utf8');
+
+    const restored = reload(dir);
+    assert.deepEqual(restored.state.entries, [entry]);
+    assert.ok(restored.loadWarnings.includes('已从备份恢复数据：' + olderName));
+    assert.deepEqual(reload(dir).state.entries, [entry]);
+  });
+});
+
+test('主数据文件丢失时从每日备份恢复', () => {
+  withStore((store, dir) => {
+    const entry = store.addEntry({ date: '2026-11-03', startTime: '09:00', endTime: '18:00' });
+    const today = C.dateKey(new Date()).replace(/-/g, '');
+    const name = 'data-' + today + '.json';
+    fs.writeFileSync(path.join(store.backupDir, name), store.exportJson(), 'utf8');
+    fs.rmSync(store.dataFile);
+    fs.rmSync(store.bakFile);
+
+    const restored = reload(dir);
+    assert.deepEqual(restored.state.entries, [entry]);
+    assert.ok(restored.loadWarnings.includes('已从备份恢复数据：' + name));
+    assert.deepEqual(reload(dir).state.entries, [entry]);
+  });
+});
+
+test('自动备份全部不可用时不声称已恢复', () => {
+  withStore((store, dir) => {
+    const today = C.dateKey(new Date()).replace(/-/g, '');
+    fs.writeFileSync(path.join(store.backupDir, 'data-' + today + '.json'), '{');
+    fs.writeFileSync(store.dataFile, '{');
+    const empty = reload(dir);
+    assert.deepEqual(empty.state.entries, []);
+    assert.ok(empty.loadWarnings.some((w) => /没有可用/.test(w)));
+    assert.ok(!empty.loadWarnings.some((w) => /已从备份恢复/.test(w)));
+  });
 });
 
 test('导出与导入往返一致，非法文件被拒绝', () => {
