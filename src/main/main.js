@@ -300,7 +300,7 @@ function boot() {
     mainWindow.webContents.once('did-finish-load', function () {
       dialog.showMessageBox(mainWindow, {
         type: 'warning',
-        title: '数据已从备份恢复',
+        title: '数据加载提示',
         message: store.loadWarnings.join('\n'),
         buttons: ['知道了']
       });

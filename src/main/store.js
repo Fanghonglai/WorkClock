@@ -163,80 +163,77 @@ class Store {
     return normalizeState(JSON.parse(text));
   }
 
-  _latestBackupFile() {
+  _backupCandidates() {
+    const candidates = fs.existsSync(this.bakFile) ? [this.bakFile] : [];
     let names;
     try {
       names = fs.readdirSync(this.backupDir).filter(function (n) { return /^data-\d{8}\.json$/.test(n); });
     } catch (e) {
-      return null;
+      return candidates;
     }
-    if (!names.length) return null;
-    names.sort();
-    return path.join(this.backupDir, names[names.length - 1]);
+    names.sort().reverse();
+    return candidates.concat(names.map((name) => path.join(this.backupDir, name)));
   }
 
   load() {
     this._ensureDirs();
     this.loadWarnings = [];
-    let state = null;
     if (!fs.existsSync(this.dataFile)) {
-      state = defaultState();
-      this.state = state;
-      this._write(this.state);
-      this._ensureDailyBackup();
-      return this.state;
+      const candidates = this._backupCandidates();
+      if (candidates.length) {
+        this.loadWarnings.push('主数据文件不存在，正在尝试备份…');
+        this.state = this._recover(candidates);
+      } else {
+        this.state = defaultState();
+        this._write(this.state);
+      }
+    } else {
+      try {
+        this.state = this._readJson(this.dataFile);
+      } catch (err) {
+        this.loadWarnings.push('主数据文件读取失败（' + err.message + '），正在尝试备份…');
+        this.state = this._recover(this._backupCandidates());
+      }
     }
-    try {
-      state = this._readJson(this.dataFile);
-    } catch (err) {
-      this.loadWarnings.push('主数据文件读取失败（' + err.message + '），正在尝试备份…');
-      state = this._recover();
-    }
-    this.state = state || defaultState();
     this._ensureDailyBackup();
     return this.state;
   }
 
-  _recover() {
-    const candidates = [];
-    if (fs.existsSync(this.bakFile)) candidates.push(this.bakFile);
-    const latest = this._latestBackupFile();
-    if (latest) candidates.push(latest);
-    for (let i = 0; i < candidates.length; i++) {
-      try {
-        const st = this._readJson(candidates[i]);
-        this.loadWarnings.push('已从备份恢复数据：' + path.basename(candidates[i]));
-        // 保留损坏文件的副本，便于排查
-        try {
-          const bad = path.join(this.dir, 'data.corrupt-' + Date.now() + '.json');
-          fs.copyFileSync(this.dataFile, bad);
-        } catch (e) { /* 忽略 */ }
-        this.state = st;
-        this._write(st);
-        return st;
-      } catch (e2) {
-        this.loadWarnings.push('备份 ' + path.basename(candidates[i]) + ' 也无法读取，继续尝试更早的备份…');
-      }
-    }
-    this.loadWarnings.push('没有可用的备份，已创建空数据。');
-    const empty = defaultState();
+  _recover(candidates) {
+    // 保留损坏的主文件；恢复时不要把它写入滚动备份。
     try {
-      const bad = path.join(this.dir, 'data.corrupt-' + Date.now() + '.json');
-      if (fs.existsSync(this.dataFile)) fs.copyFileSync(this.dataFile, bad);
+      if (fs.existsSync(this.dataFile)) {
+        const bad = path.join(this.dir, 'data.corrupt-' + Date.now() + '.json');
+        fs.copyFileSync(this.dataFile, bad);
+      }
     } catch (e) { /* 忽略 */ }
-    this.state = empty;
-    this._write(empty);
+
+    for (const candidate of candidates) {
+      let state;
+      try {
+        state = this._readJson(candidate);
+      } catch (e) {
+        this.loadWarnings.push('备份 ' + path.basename(candidate) + ' 无法读取。');
+        continue;
+      }
+      this._write(state, { preserveBackup: true });
+      this.loadWarnings.push('已从备份恢复数据：' + path.basename(candidate));
+      return state;
+    }
+    const empty = defaultState();
+    this._write(empty, { preserveBackup: true });
+    this.loadWarnings.push('没有可用的自动备份，已创建空数据。');
     return empty;
   }
 
-  _write(state) {
+  _write(state, { preserveBackup = false } = {}) {
     this._ensureDirs();
     state.updatedAt = new Date().toISOString();
     const json = JSON.stringify(state, null, 2);
     const tmp = this.dataFile + '.tmp';
     fs.writeFileSync(tmp, json, 'utf8');
     try {
-      if (fs.existsSync(this.dataFile)) {
+      if (!preserveBackup && fs.existsSync(this.dataFile)) {
         try { fs.copyFileSync(this.dataFile, this.bakFile); } catch (e) { /* 忽略 */ }
       }
       fs.renameSync(tmp, this.dataFile);
